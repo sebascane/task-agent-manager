@@ -101,6 +101,6 @@ Si cambiás `src/db/schema.ts`, generá la migración con `npm run db:generate`.
 
 Las cotizaciones automáticas vienen de [Exchange Rate API](https://www.exchangerate-api.com).
 
-## Licencia
+## Derechos
 
-[MIT](LICENSE)
+Código propio. Todos los derechos reservados. Las bibliotecas que usa conservan sus propias licencias.
