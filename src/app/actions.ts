@@ -1,16 +1,20 @@
 "use server";
 
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { getDb } from "@/db";
-import { projects, secrets, settings, tasks } from "@/db/schema";
+import { OPEN, projects, providerSetup, runs, secrets, settings, tasks } from "@/db/schema";
+import {
+  continueRun, decideRun, exclusive, finishRun, hasCurrentRun, pauseRun, raiseRun, RunError, startRun,
+} from "@/lib/agents/runs";
 import { createSession, destroySession, localAccessAllowed, requireUser } from "@/lib/auth";
+import { CENT } from "@/lib/budget";
 import { COLORS } from "@/lib/colors";
 import { encrypt, MissingKeyError } from "@/lib/crypto";
 import { isDay } from "@/lib/dates";
-import { TIERS } from "@/lib/estimate";
+import { estimate, suggest, TIERS } from "@/lib/estimate";
 import { CURRENCY_CODES, MICROS, parseAmount, toMicros, type Currency } from "@/lib/money";
 import { getSettings, refreshRates, saveManualRate, setAutomaticRate } from "@/lib/rates";
 import { MAX_LINES, MAX_TITLE, splitTasks } from "@/lib/tasks";
@@ -23,6 +27,18 @@ const done = (): Result => {
 };
 const fail = (error: string): Result => ({ ok: false, error });
 const INVALID = fail("No pude leer esos datos. Recargá la página y probá de nuevo.");
+
+/** Ejecuta algo que puede no estar permitido y muestra el motivo. */
+async function attempt(action: () => Promise<unknown>): Promise<Result> {
+  try {
+    await action();
+  } catch (error) {
+    if (!(error instanceof RunError)) throw error;
+    revalidatePath("/", "layout");
+    return fail(error.message);
+  }
+  return done();
+}
 
 const id = z.uuid();
 const currency = z.enum(CURRENCY_CODES as [Currency, ...Currency[]]);
@@ -88,12 +104,17 @@ export async function setTaskRemoved(taskId: string, removed: boolean): Promise<
   await requireUser();
   const key = id.safeParse(taskId);
   if (!key.success) return INVALID;
-  const db = await getDb();
-  await db
-    .update(tasks)
-    .set({ deletedAt: removed === true ? new Date() : null })
-    .where(eq(tasks.id, key.data));
-  return done();
+  return attempt(() =>
+    exclusive(async (tx) => {
+      if (removed === true && (await hasCurrentRun(tx, eq(runs.taskId, key.data)))) {
+        throw new RunError("Un agente tiene esa tarea. Primero decidí qué hacer con su trabajo.");
+      }
+      await tx
+        .update(tasks)
+        .set({ deletedAt: removed === true ? new Date() : null })
+        .where(eq(tasks.id, key.data));
+    }),
+  );
 }
 
 // Proyectos
@@ -106,7 +127,19 @@ const projectInput = z.object({
   budget: z.string().max(40).nullable(),
 });
 
-const MAX_BUDGET_MICROS = 1_000_000 * MICROS;
+const MAX_MICROS = 1_000_000 * MICROS;
+
+/** Lee un monto escrito en la moneda principal. */
+async function readMoney(text: string): Promise<{ micros: number } | { error: string }> {
+  const amount = parseAmount(text);
+  if (amount === null) return { error: "Escribí el monto como un número mayor que cero." };
+  const { base, rates } = await getSettings();
+  const micros = toMicros(amount, base, rates);
+  if (micros === null) return { error: "Falta la cotización de tu moneda. Cargala en Ajustes." };
+  if (Math.round(micros / CENT) < 1) return { error: "Tiene que ser al menos un centavo de dólar." };
+  if (micros > MAX_MICROS) return { error: "Ese monto es demasiado grande." };
+  return { micros };
+}
 
 export async function saveProject(input: z.input<typeof projectInput>): Promise<Result> {
   await requireUser();
@@ -116,14 +149,9 @@ export async function saveProject(input: z.input<typeof projectInput>): Promise<
 
   let budgetMicros: number | undefined;
   if (budget !== null || !projectId) {
-    const amount = parseAmount(budget ?? "");
-    if (amount === null) return fail("Escribí el presupuesto como un número mayor que cero.");
-    const { base, rates } = await getSettings();
-    const micros = toMicros(amount, base, rates);
-    if (micros === null) return fail("Falta la cotización de tu moneda. Cargala en Ajustes.");
-    if (micros < MICROS / 100) return fail("El presupuesto tiene que ser de al menos un centavo de dólar.");
-    if (micros > MAX_BUDGET_MICROS) return fail("Ese presupuesto es demasiado grande.");
-    budgetMicros = micros;
+    const read = await readMoney(budget ?? "");
+    if ("error" in read) return fail(read.error);
+    budgetMicros = read.micros;
   }
 
   const db = await getDb();
@@ -149,7 +177,84 @@ export async function deleteProject(projectId: string): Promise<Result> {
   await requireUser();
   const key = id.safeParse(projectId);
   if (!key.success) return INVALID;
-  await (await getDb()).delete(projects).where(eq(projects.id, key.data));
+  return attempt(() =>
+    exclusive(async (tx) => {
+      if (await hasCurrentRun(tx, eq(runs.projectId, key.data))) {
+        throw new RunError("Ese proyecto tiene un trabajo sin cerrar. Resolvelo en Mi día y después borralo.");
+      }
+      await tx.delete(projects).where(eq(projects.id, key.data));
+    }),
+  );
+}
+
+// Trabajo de los agentes
+
+const start = z.object({
+  taskId: id,
+  /** Vacío: el máximo estimado, sin redondearlo por el cambio de moneda. */
+  cap: z.string().max(40).nullable(),
+  instructions: z.string().trim().max(10_000),
+});
+
+export async function startAgent(input: z.input<typeof start>): Promise<Result> {
+  await requireUser();
+  const data = start.safeParse(input);
+  if (!data.success) return INVALID;
+  const { taskId, cap, instructions } = data.data;
+  const [task] = await (await getDb()).select().from(tasks).where(eq(tasks.id, taskId));
+  if (!task) return fail("Esa tarea ya no existe.");
+  const model = task.model ?? suggest(task.title).tier;
+  const read = cap === null ? { micros: estimate(task.title, model).micros[1] } : await readMoney(cap);
+  if ("error" in read) return fail(read.error);
+  const capCents = cap === null ? Math.ceil(read.micros / CENT) : Math.round(read.micros / CENT);
+  return attempt(() => startRun({ taskId, model, capCents, instructions }));
+}
+
+export async function pauseAgent(runId: string): Promise<Result> {
+  await requireUser();
+  const key = id.safeParse(runId);
+  return key.success ? attempt(() => pauseRun(key.data)) : INVALID;
+}
+
+export async function continueAgent(runId: string): Promise<Result> {
+  await requireUser();
+  const key = id.safeParse(runId);
+  return key.success ? attempt(() => continueRun(key.data)) : INVALID;
+}
+
+export async function raiseCap(runId: string, extra: string): Promise<Result> {
+  await requireUser();
+  const key = id.safeParse(runId);
+  if (!key.success) return INVALID;
+  const read = await readMoney(String(extra));
+  if ("error" in read) return fail(read.error);
+  return attempt(() => raiseRun(key.data, Math.round(read.micros / CENT)));
+}
+
+export async function finishAgent(runId: string): Promise<Result> {
+  await requireUser();
+  const key = id.safeParse(runId);
+  return key.success ? attempt(() => finishRun(key.data)) : INVALID;
+}
+
+export async function decideResult(runId: string, approve: boolean): Promise<Result> {
+  await requireUser();
+  const key = id.safeParse(runId);
+  return key.success ? attempt(() => decideRun(key.data, approve === true)) : INVALID;
+}
+
+export async function setMonthlyCap(text: string): Promise<Result> {
+  await requireUser();
+  let monthlyCapMicros: number | null = null;
+  if (String(text).trim()) {
+    const read = await readMoney(String(text));
+    if ("error" in read) return fail(read.error);
+    monthlyCapMicros = read.micros;
+  }
+  await (await getDb())
+    .insert(settings)
+    .values({ id: 1, monthlyCapMicros })
+    .onConflictDoUpdate({ target: settings.id, set: { monthlyCapMicros } });
   return done();
 }
 
@@ -216,15 +321,25 @@ export async function saveKey(value: string): Promise<Result> {
     throw error;
   }
   const row = { ciphertext, last4: key.data.slice(-4), updatedAt: new Date() };
-  await (await getDb())
-    .insert(secrets)
-    .values({ provider: "anthropic", ...row })
-    .onConflictDoUpdate({ target: secrets.provider, set: row });
+  await exclusive(async (tx) => {
+    await tx
+      .insert(secrets)
+      .values({ provider: "anthropic", ...row })
+      .onConflictDoUpdate({ target: secrets.provider, set: row });
+    // La clave nueva puede ser de otra cuenta, donde no existe lo que ya se había creado.
+    await tx.delete(providerSetup);
+  });
   return done();
 }
 
 export async function deleteKey(): Promise<Result> {
   await requireUser();
-  await (await getDb()).delete(secrets).where(eq(secrets.provider, "anthropic"));
-  return done();
+  return attempt(() =>
+    exclusive(async (tx) => {
+      const [open] = await tx.select({ id: runs.id }).from(runs).where(inArray(runs.status, OPEN)).limit(1);
+      if (open) throw new RunError("Hay un trabajo abierto que necesita la clave. Terminalo en Mi día y después borrala.");
+      await tx.delete(secrets).where(eq(secrets.provider, "anthropic"));
+      await tx.delete(providerSetup);
+    }),
+  );
 }

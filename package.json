@@ -19,6 +19,7 @@
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@electric-sql/pglite": "^0.6.4",
     "@fontsource-variable/hanken-grotesk": "^5.3.1",
     "drizzle-orm": "^0.45.4",

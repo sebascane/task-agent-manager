@@ -10,6 +10,8 @@ const common = {
   APP_TIMEZONE: "America/Asuncion",
   DATABASE_URL: "",
   EXCHANGE_RATE_URL: "http://127.0.0.1:3199/",
+  // Ninguna prueba llega al Anthropic real.
+  ANTHROPIC_BASE_URL: "http://127.0.0.1:3198",
 };
 const LOCAL = "http://localhost:3100";
 const PUBLISHED = "http://localhost:3101";
@@ -18,13 +20,16 @@ export default defineConfig({
   testDir: "e2e",
   workers: 1,
   reporter: "list",
-  use: { trace: "retain-on-failure", locale: "es-PY" },
+  use: { trace: "retain-on-failure", locale: "es-PY", actionTimeout: 15_000 },
   projects: [
     { name: "local", testMatch: "local.spec.ts", use: { ...devices["Desktop Chrome"], baseURL: LOCAL } },
+    // Comparte el servidor y los datos del anterior: va después.
+    { name: "agentes", testMatch: "agentes.spec.ts", dependencies: ["local"], use: { ...devices["Desktop Chrome"], baseURL: LOCAL } },
     { name: "publicada", testMatch: "github.spec.ts", use: { ...devices["Desktop Chrome"], baseURL: PUBLISHED } },
   ],
   webServer: [
     { command: "node e2e/cotizaciones-falsas.mjs", url: "http://127.0.0.1:3199/" },
+    { command: "node e2e/anthropic-falso.mjs", url: "http://127.0.0.1:3198/pedidos" },
     {
       // La salida se guarda para comprobar que la clave no aparezca en ella.
       command: `npx next dev -H 127.0.0.1 -p 3100 > "${path.join(data, "terminal.log")}" 2>&1`,

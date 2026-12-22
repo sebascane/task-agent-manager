@@ -15,7 +15,7 @@ export function KeySettings({ saved }: { saved: { last4: string; updated: string
     <section className="panel stack">
       <h2>Clave de Anthropic</h2>
       <p className="mute sm">
-        La van a usar los agentes a partir de la próxima etapa. Se guarda cifrada y no se vuelve a mostrar.
+        Los agentes trabajan y gastan con esta clave. Se guarda cifrada y no se vuelve a mostrar.
       </p>
       {saved && (
         <p className="num">

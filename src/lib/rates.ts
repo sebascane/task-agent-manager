@@ -21,6 +21,8 @@ export type Settings = {
   second: Currency | null;
   rates: RateMap;
   info: RateInfo[];
+  /** Máximo por mes entre todos los proyectos, si hay. */
+  monthlyCapMicros: number | null;
   /** Conviene pedir cotizaciones nuevas. */
   stale: boolean;
 };
@@ -56,7 +58,8 @@ export async function getSettings(): Promise<Settings> {
   const used = info.filter((r) => r.mode === "auto" && (r.currency === base || r.currency === second));
   const old = used.some((r) => !r.autoAt || Date.now() - r.autoAt.getTime() > FRESH_MS);
   const tried = row?.ratesTriedAt?.getTime() ?? 0;
-  return { base, second, rates: map, info, stale: old && Date.now() - tried > RETRY_MS };
+  const monthlyCapMicros = row?.monthlyCapMicros ?? null;
+  return { base, second, rates: map, info, monthlyCapMicros, stale: old && Date.now() - tried > RETRY_MS };
 }
 
 /** Trae las cotizaciones del día. Si falla, quedan las últimas guardadas. */

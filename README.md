@@ -3,19 +3,31 @@
 Aplicación web para organizar tareas de agentes de IA y controlar cuánto gastan. Está en español y se
 instala en tu propia computadora o servidor, para una sola persona.
 
-![Pantalla Mi día con tres tareas, su modelo sugerido y su costo estimado](docs/mi-dia.png)
+![Un agente trabajando: lo gastado, su tope y el aviso del 80 %](docs/mi-dia.png)
 
 ## Estado
 
-El proyecto se construye por etapas. Hoy funciona la primera:
+El proyecto se construye por etapas. Hoy funcionan las dos primeras:
 
-- Proyectos con presupuesto mensual.
+- Proyectos con presupuesto mensual y un máximo por mes entre todos.
 - Carga de varias tareas a la vez, con modelo de Claude sugerido y costo estimado.
+- Un agente que hace una tarea en la nube de Anthropic, con el gasto en dinero y en tokens a la vista.
+- Aviso al 80 % del tope y detención al llegar. Podés darle más, pausarlo o terminar ahí.
+- Resultado y archivos para revisar y aprobar.
 - Moneda principal y equivalente en otra, con cotización automática o manual.
-- Clave de API de Anthropic guardada cifrada.
 - Ingreso con GitHub para un solo usuario.
 
-**Todavía no ejecuta agentes ni gasta dinero.** Eso llega en la segunda etapa.
+Por ahora trabaja un agente a la vez y no se conecta a tus repositorios.
+
+**Empezar una tarea gasta dinero real de tu cuenta de Anthropic.** Sin una clave cargada, no gasta nada.
+
+## Cómo cuida el gasto
+
+- Al empezar, el tope de la tarea se aparta del presupuesto del proyecto. Si no entra, no empieza.
+- El tope lo hace cumplir Anthropic, no esta aplicación: rige aunque la cierres.
+- El último paso del agente puede pasarse apenas del tope.
+- Los topes se fijan en dólares. Tu moneda es un equivalente.
+- Conviene poner además un límite de gasto en tu cuenta de Anthropic.
 
 ## Probarla en tu computadora
 
@@ -85,6 +97,9 @@ Todas las opciones están explicadas en [`.env.example`](.env.example). Para pub
 
 - La clave de Anthropic se cifra con AES-256-GCM. La llave está en `APP_ENCRYPTION_KEY`, fuera de la base.
 - Después de guardarla, la pantalla solo recibe los últimos 4 caracteres.
+- El agente trabaja en un contenedor aislado de Anthropic, sin tus claves, cuentas ni repositorios, y sin navegar por internet.
+  Solo puede descargar paquetes de programación.
+- Lo que le escribís y lo que produce queda guardado en tu cuenta de Anthropic.
 - El permiso para entrar se comprueba en cada pedido.
 
 ## Desarrollo
@@ -97,6 +112,7 @@ npm run build && npm run test:e2e
 ```
 
 La primera vez, instalá el navegador de las pruebas con `npx playwright install chromium`.
+Las pruebas usan un Anthropic simulado (`e2e/anthropic-falso.mjs`): no gastan ni necesitan una clave.
 Si cambiás `src/db/schema.ts`, generá la migración con `npm run db:generate`.
 
 Las cotizaciones automáticas vienen de [Exchange Rate API](https://www.exchangerate-api.com).

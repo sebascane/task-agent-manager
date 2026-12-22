@@ -67,3 +67,8 @@ export function equivalent(micros: number, view: MoneyView): string {
   const text = formatMicros(micros, view.second, view.rates);
   return text ? `≈ ${text}` : "";
 }
+
+/** Monto para escribir en un campo: sin símbolo y en la moneda principal. */
+export function toField(micros: number, view: MoneyView): string {
+  return formatNumber(fromMicros(micros, view.base, view.rates) ?? 0, CURRENCIES[view.base].decimals);
+}
