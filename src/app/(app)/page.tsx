@@ -1,8 +1,12 @@
 import Link from "next/link";
 import { Composer } from "@/components/composer";
+import { Result, RunCard } from "@/components/run-card";
+import { StartPanel } from "@/components/start-panel";
 import { TaskCard } from "@/components/task-card";
+import { getDb } from "@/db";
 import { requireUser } from "@/lib/auth";
-import { listProjects, listTasks } from "@/lib/data";
+import { CENT, monthUsage } from "@/lib/budget";
+import { keyInfo, listApproved, listProjects, listRuns, listTasks } from "@/lib/data";
 import { longDay, today } from "@/lib/dates";
 import { estimate, formatTokens, suggest, sum } from "@/lib/estimate";
 import { equivalent, main } from "@/lib/money";
@@ -10,15 +14,30 @@ import { getSettings } from "@/lib/rates";
 
 export default async function Day({ searchParams }: PageProps<"/">) {
   await requireUser();
-  const [projects, tasks, money, { proyecto }] = await Promise.all([
+  const [projects, tasks, money, { proyecto }, runs, approved, key, usage] = await Promise.all([
     listProjects(),
     listTasks(),
     getSettings(),
     searchParams,
+    listRuns(),
+    listApproved(),
+    keyInfo("anthropic"),
+    getDb().then(monthUsage),
   ]);
   const view = { base: money.base, second: money.second, rates: money.rates };
   const now = today();
   const total = sum(tasks.map((t) => estimate(t.title, t.model ?? suggest(t.title).tier)));
+  const working = runs.some((r) => ["starting", "running", "pausing"].includes(r.status));
+  const room =
+    money.monthlyCapMicros === null
+      ? Infinity
+      : money.monthlyCapMicros - usage.total.spent - usage.total.reserved;
+  const left = Object.fromEntries(
+    projects.map((p) => {
+      const { spent, reserved } = usage.of(p.id);
+      return [p.id, Math.min(room, p.budgetMicros - spent - reserved)];
+    }),
+  );
   const count = tasks.length === 1 ? "1 tarea" : `${tasks.length} tareas`;
 
   return (
@@ -28,6 +47,20 @@ export default async function Day({ searchParams }: PageProps<"/">) {
         <h1>¿Qué hacemos hoy?</h1>
         <p className="mute lead">Anotá tus tareas y te sugiero con qué modelo hacerlas y cuánto costarían.</p>
       </div>
+
+      {runs.length > 0 && (
+        <section className="stack" aria-label="Trabajo de los agentes">
+          <h2>{working ? "Tu agente está trabajando" : "Te espera a vos"}</h2>
+          <div className="cards wide">
+            {runs.map((run) => (
+              <RunCard
+                key={run.id} run={run} view={view}
+                project={projects.find((p) => p.id === run.projectId)}
+              />
+            ))}
+          </div>
+        </section>
+      )}
 
       {projects.length === 0 ? (
         <section className="panel stack">
@@ -65,29 +98,40 @@ export default async function Day({ searchParams }: PageProps<"/">) {
                       today={now}
                     />
                   ))}
+                  <p className="total num">
+                    {count}, hasta <b data-testid="total">{main(total.micros[1], view)}</b>{" "}
+                    <span className="mute sm">
+                      {[equivalent(total.micros[1], view), `${formatTokens(total.tokens[1])} tokens`].filter(Boolean).join(" · ")}.
+                      Es un estimado aproximado.
+                    </span>
+                  </p>
                 </>
               )}
             </section>
           </div>
           <section className="stack aside">
             <div className="step"><i>3</i><h2>Empezá</h2></div>
-            <div className="panel stack num">
-              <div>
-                <p className="mute sm">{count}, hasta</p>
-                <p className="big" data-testid="total">{main(total.micros[1], view)}</p>
-                <p className="mute">{equivalent(total.micros[1], view)}</p>
-                <p>{formatTokens(total.tokens[1])} tokens</p>
-              </div>
-              <p className="mute sm">
-                Es una estimación aproximada. Va a mejorar con el gasto real de tus tareas.
-              </p>
-              <p className="sm">
-                Todavía no hay agentes conectados, así que nada de esto gasta. Vas a poder empezar desde
-                acá en la próxima etapa.
-              </p>
-            </div>
+            <StartPanel
+              tasks={tasks} projects={projects} view={view} left={left}
+              hasKey={key !== null} working={working}
+            />
           </section>
         </div>
+      )}
+
+      {approved.length > 0 && (
+        <section className="stack">
+          <h2>Terminadas</h2>
+          {approved.map((run) => (
+            <article key={run.id} className="panel stack tight" aria-label={run.title}>
+              <div className="row between">
+                <h3 className="wordy grow">{run.title}</h3>
+                <span className="num">{main(run.costCents * CENT, view)}</span>
+              </div>
+              <Result run={run} />
+            </article>
+          ))}
+        </section>
       )}
     </main>
   );

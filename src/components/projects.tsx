@@ -6,13 +6,17 @@ import { deleteProject, saveProject } from "@/app/actions";
 import { COLORS } from "@/lib/colors";
 import type { Project, Task } from "@/lib/data";
 import {
-  CURRENCIES, equivalent, formatNumber, fromMicros, main, parseAmount, toMicros, type MoneyView,
+  CURRENCIES, equivalent, main, parseAmount, toField, toMicros, type MoneyView,
 } from "@/lib/money";
 import { useAction } from "./toasts";
 
-type Props = { projects: Project[]; tasks: Task[]; view: MoneyView; startNew: boolean };
+type Props = {
+  projects: Project[]; tasks: Task[]; view: MoneyView; startNew: boolean;
+  /** Gastado y apartado este mes por proyecto, en millonésimas de dólar. */
+  used: Record<string, number>;
+};
 
-export function Projects({ projects, tasks, view, startNew }: Props) {
+export function Projects({ projects, tasks, view, startNew, used }: Props) {
   const [editing, setEditing] = useState<string | null>(startNew ? "new" : null);
   const close = () => setEditing(null);
   const free = COLORS.find((c) => !projects.some((p) => p.color === c.hex)) ?? COLORS[0];
@@ -39,6 +43,7 @@ export function Projects({ projects, tasks, view, startNew }: Props) {
               project={p}
               tasks={tasks.filter((t) => t.projectId === p.id)}
               view={view}
+              used={used[p.id] ?? 0}
               edit={() => setEditing(p.id)}
             />
           ),
@@ -48,7 +53,9 @@ export function Projects({ projects, tasks, view, startNew }: Props) {
   );
 }
 
-function ProjectCard({ project, tasks, view, edit }: { project: Project; tasks: Task[]; view: MoneyView; edit: () => void }) {
+type CardProps = { project: Project; tasks: Task[]; view: MoneyView; used: number; edit: () => void };
+
+function ProjectCard({ project, tasks, view, used, edit }: CardProps) {
   const [asking, setAsking] = useState(false);
   const { run, pending } = useAction();
   const n = tasks.length;
@@ -60,6 +67,7 @@ function ProjectCard({ project, tasks, view, edit }: { project: Project; tasks: 
       <div className="num">
         <p>{main(project.budgetMicros, view)} por mes</p>
         <p className="mute sm">{equivalent(project.budgetMicros, view)}</p>
+        {used > 0 && <p className="sm">Gastado o apartado este mes: {main(used, view)}</p>}
       </div>
       <p className="lab">{n === 0 ? "Sin tareas pendientes" : n === 1 ? "1 tarea pendiente" : `${n} tareas pendientes`}</p>
       {tasks.slice(0, 4).map((t) => <p key={t.id} className="sm wordy">{t.title}</p>)}
@@ -94,9 +102,7 @@ function ProjectCard({ project, tasks, view, edit }: { project: Project; tasks: 
 
 function ProjectForm({ project, view, color: initialColor, close }: { project?: Project; view: MoneyView; color: string; close: () => void }) {
   const currency = CURRENCIES[view.base];
-  const initialBudget = project
-    ? formatNumber(fromMicros(project.budgetMicros, view.base, view.rates) ?? 0, currency.decimals)
-    : "";
+  const initialBudget = project ? toField(project.budgetMicros, view) : "";
   const [name, setName] = useState(project?.name ?? "");
   const [budget, setBudget] = useState(initialBudget);
   const [color, setColor] = useState(initialColor);

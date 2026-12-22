@@ -45,6 +45,8 @@ export function Toasts({ children }: { children: React.ReactNode }) {
   );
 }
 
+export const useToast = () => useContext(Context);
+
 /** Ejecuta una acción del servidor y avisa si falla. */
 export function useAction() {
   const show = useContext(Context);
