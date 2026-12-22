@@ -35,6 +35,30 @@ No hace falta instalar una base de datos.
 `npm run setup` crea el archivo `.env.local` con una llave de cifrado propia. No lo compartas ni lo subas a
 GitHub. Si lo perdés, vas a tener que volver a cargar tu clave de Anthropic.
 
+### En Windows, dentro de WSL
+
+Con Ubuntu en WSL no hace falta instalar nada en Windows. Todo esto va en la terminal de Ubuntu:
+
+```bash
+sudo apt update && sudo apt install -y curl git
+curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.0/install.sh | bash
+source ~/.bashrc
+nvm install 22
+
+cd ~
+git clone https://github.com/sebascane/task-agent-manager.git
+cd task-agent-manager
+npm install
+npm run setup
+npm run dev
+```
+
+Después abrí <http://localhost:3000> en el navegador de Windows. Conviene clonar en la carpeta de Ubuntu (`~`) y
+no en `/mnt/c`, que es bastante más lenta. Para cerrar la aplicación, apretá `Ctrl` + `C` en la terminal. Para
+volver a abrirla, entrá a la carpeta y ejecutá `npm run dev`.
+
+Para desinstalarla, borrá la carpeta `task-agent-manager`. Ahí están el código y tus datos.
+
 ## Entrar con GitHub
 
 El modo local solo funciona con `npm run dev` y desde la misma computadora. Para publicar la aplicación hace
